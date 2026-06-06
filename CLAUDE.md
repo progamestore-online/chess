@@ -8,5 +8,5 @@ A free game on ProGameStore.
 - Deploy: `git push origin main` (auto-deploys via Cloudflare Pages)
 
 Free, MIT-licensed, no tracking. For platform conventions, read
-https://raw.githubusercontent.com/freeappstore-online/freeappstore/main/SKILLS.md
+https://progamestore.online/skills.md
 before writing or changing anything.
