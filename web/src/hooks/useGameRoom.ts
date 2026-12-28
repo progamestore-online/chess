@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Chess, type Square } from 'chess.js'
 import { useSound, useRooms, useAuth } from '@progamestore/games'
+import { useRoomConnection } from './useRoomConnection.ts'
 import { buildPgn, copyToClipboard } from '../services/pgn.ts'
 import { playSoundForMove } from '../services/sounds.ts'
 import type { GameStatus, PlayerInfo } from '../types.ts'
@@ -42,7 +43,7 @@ export interface GameRoomState {
   isPlayer: boolean
   isYourTurn: boolean
   status: GameStatus
-  connectionState: 'open' | 'idle' | 'connecting' | 'error' | 'closed'
+  connectionState: 'open' | 'idle' | 'connecting' | 'reconnecting'
   shareUrl: string | null
   clocks: { w: number; b: number; running: boolean } | null
   // Review
@@ -155,13 +156,14 @@ export function useGameRoom(
     }
   }, [chess, muted, gameId, user, reportResult])
 
-  const room = useRooms<ServerMsg, ClientMsg>({ gameId: 'chess', roomId: gameId, onMessage: handleServerMessage })
-  const sendMessage = room.send
+  const room = useRooms<ServerMsg, ClientMsg>({ gameId: 'chess', roomId: null })
+  const connection = useRoomConnection<ServerMsg, ClientMsg>(gameId, handleServerMessage)
+  const sendMessage = connection.send
   const connectionState: GameRoomState['connectionState'] =
-    room.status === 'connected' ? 'open' : room.status === 'idle' ? 'idle' : room.status === 'connecting' ? 'connecting' : room.status === 'error' ? 'error' : 'closed'
+    connection.status === 'connected' ? 'open' : connection.status
 
   const handleMove = useCallback((from: Square, to: Square, promotion?: string): boolean => {
-    if (yourColor !== 'w' && yourColor !== 'b') return false
+    if (connection.status !== 'connected' || (yourColor !== 'w' && yourColor !== 'b')) return false
     if (chess.turn() !== yourColor || gameOver) return false
     let move
     try { move = chess.move({ from, to, promotion }) } catch { return false }
@@ -170,7 +172,7 @@ export function useGameRoom(
     playSoundForMove(move, muted)
     sendMessage({ type: 'move', uci: `${from}${to}${promotion ?? ''}` })
     return true
-  }, [chess, yourColor, gameOver, sendMessage, muted])
+  }, [chess, yourColor, gameOver, sendMessage, muted, connection.status])
 
   const handleNewGame = useCallback(async () => room.create(), [room])
 

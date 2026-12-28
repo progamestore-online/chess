@@ -105,8 +105,7 @@ export function GameView({ game, flipped, onFlip, onNewGame }: GameViewProps) {
           <div className="flex items-center gap-1.5 text-[0.65rem] text-[var(--muted)]">
             <div className={`w-1.5 h-1.5 rounded-full ${game.connectionState === 'connecting' ? 'bg-yellow-400 animate-pulse' : 'bg-red-400'}`} />
             {game.connectionState === 'connecting' && 'Connecting...'}
-            {game.connectionState === 'closed' && 'Reconnecting...'}
-            {game.connectionState === 'error' && 'Connection error'}
+            {game.connectionState === 'reconnecting' && 'Reconnecting...'}
           </div>
         )}
 
