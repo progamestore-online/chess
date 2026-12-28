@@ -11,6 +11,7 @@ class Socket extends EventTarget {
   constructor(public url: string) { super(); Socket.instances.push(this) }
   open() { this.readyState = 1; this.dispatchEvent(new Event('open')) }
   drop() { this.readyState = 3; this.dispatchEvent(new Event('close')) }
+  message(value: unknown) { this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(value) })) }
 }
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); Socket.instances = [] })
@@ -32,5 +33,20 @@ describe('room reconnect', () => {
     unmount()
     act(() => vi.advanceTimersByTime(30000))
     expect(Socket.instances).toHaveLength(2)
+  })
+
+  it('sends the private room seat token on reconnect, without sharing it with other rooms', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('WebSocket', Socket)
+    sessionStorage.clear()
+    const { unmount } = renderHook(() => useRoomConnection('abc123', () => {}))
+    act(() => Socket.instances[0].open())
+    act(() => Socket.instances[0].message({ type: 'state', yourColor: 'w', seatToken: 'private-token' }))
+    act(() => { Socket.instances[0].drop(); vi.advanceTimersByTime(1000); Socket.instances[1].open() })
+    expect(Socket.instances[1].send).toHaveBeenCalledWith(JSON.stringify({ type: 'join', seatToken: 'private-token' }))
+    unmount()
+    renderHook(() => useRoomConnection('other-room', () => {}))
+    act(() => Socket.instances[2].open())
+    expect(Socket.instances[2].send).toHaveBeenCalledWith(JSON.stringify({ type: 'join' }))
   })
 })
