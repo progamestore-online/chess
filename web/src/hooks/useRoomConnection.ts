@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-type Status = 'idle' | 'connecting' | 'connected' | 'reconnecting'
+type Status = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'replaced'
 
 export function useRoomConnection<TServer, TClient>(roomId: string | null, onMessage: (message: TServer) => void) {
   const [status, setStatus] = useState<Status>('idle')
   const socket = useRef<WebSocket | null>(null)
+  const takeBackRef = useRef<() => void>(() => {})
   const onMessageRef = useRef(onMessage)
   useEffect(() => { onMessageRef.current = onMessage }, [onMessage])
 
@@ -40,16 +41,19 @@ export function useRoomConnection<TServer, TClient>(roomId: string | null, onMes
           onMessageRef.current(message)
         } catch { /* Ignore invalid messages. */ }
       })
-      ws.addEventListener('close', () => {
+      ws.addEventListener('close', event => {
         if (stopped) return
         socket.current = null
+        if (event.code === 4001) { setStatus('replaced'); return }
         setStatus('reconnecting')
         timer = setTimeout(connect, delay)
         delay = Math.min(delay * 2, 30000)
       })
     }
+    takeBackRef.current = connect
     connect()
     return () => {
+      takeBackRef.current = () => {}
       stopped = true
       clearTimeout(timer)
       socket.current?.close(1000)
@@ -60,5 +64,6 @@ export function useRoomConnection<TServer, TClient>(roomId: string | null, onMes
   const send = useCallback((message: TClient) => {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message))
   }, [])
-  return { status, send }
+  const takeBack = useCallback(() => { if (!socket.current) takeBackRef.current() }, [])
+  return { status, send, takeBack }
 }

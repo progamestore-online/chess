@@ -101,7 +101,11 @@ export function GameView({ game, flipped, onFlip, onNewGame }: GameViewProps) {
           {game.gameOver && game.chess.history().length > 0 && <Btn variant="ghost" onClick={handleExportPgn}>{pgnCopied ? 'Copied!' : 'PGN'}</Btn>}
         </div>
 
-        {game.connectionState !== 'open' && game.connectionState !== 'idle' && (
+        {game.connectionState === 'replaced' && (
+          <ReplacedNotice onTakeBack={game.takeBack} />
+        )}
+
+        {game.connectionState !== 'replaced' && game.connectionState !== 'open' && game.connectionState !== 'idle' && (
           <div className="flex items-center gap-1.5 text-[0.65rem] text-[var(--muted)]">
             <div className={`w-1.5 h-1.5 rounded-full ${game.connectionState === 'connecting' ? 'bg-yellow-400 animate-pulse' : 'bg-red-400'}`} />
             {game.connectionState === 'connecting' && 'Connecting...'}
@@ -198,4 +202,11 @@ function TimeControlPicker({ clocks, onSet }: { clocks: { w: number; b: number }
       </div>
     </div>
   )
+}
+
+export function ReplacedNotice({ onTakeBack }: { onTakeBack: () => void }) {
+  return <div role="alert" className="rounded-[0.5rem] border border-red-400/20 px-3 py-2 text-xs">
+    This game is open in another tab.{' '}
+    <button type="button" onClick={onTakeBack} className="font-bold underline">Take seat back</button>
+  </div>
 }

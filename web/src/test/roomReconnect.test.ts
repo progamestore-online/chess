@@ -35,6 +35,19 @@ describe('room reconnect', () => {
     expect(Socket.instances).toHaveLength(2)
   })
 
+  it('stops after replacement until the user takes the seat back', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('WebSocket', Socket)
+    const { result } = renderHook(() => useRoomConnection('abc123', () => {}))
+    act(() => Socket.instances[0].open())
+    act(() => Socket.instances[0].dispatchEvent(new CloseEvent('close', { code: 4001 })))
+    expect(result.current.status).toBe('replaced')
+    act(() => vi.advanceTimersByTime(30000))
+    expect(Socket.instances).toHaveLength(1)
+    act(() => result.current.takeBack())
+    expect(Socket.instances).toHaveLength(2)
+  })
+
   it('sends the private room seat token on reconnect, without sharing it with other rooms', () => {
     vi.useFakeTimers()
     vi.stubGlobal('WebSocket', Socket)

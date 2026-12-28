@@ -43,7 +43,8 @@ export interface GameRoomState {
   isPlayer: boolean
   isYourTurn: boolean
   status: GameStatus
-  connectionState: 'open' | 'idle' | 'connecting' | 'reconnecting'
+  connectionState: 'open' | 'idle' | 'connecting' | 'reconnecting' | 'replaced'
+  takeBack: () => void
   shareUrl: string | null
   clocks: { w: number; b: number; running: boolean } | null
   // Review
@@ -260,7 +261,7 @@ export function useGameRoom(
     return copyToClipboard(shareUrl)
   }, [shareUrl])
 
-  const isPlayer = yourColor === 'w' || yourColor === 'b'
+  const isPlayer = (yourColor === 'w' || yourColor === 'b') && connection.status === 'connected'
   const isYourTurn = isPlayer && chess.turn() === yourColor && !gameOver
   const status: GameStatus = !gameOver ? 'playing'
     : gameOver.reason === 'checkmate' ? 'checkmate'
@@ -271,7 +272,7 @@ export function useGameRoom(
   return {
     chess, fen, yourColor, opponentConnected, lastMove, selectedSquare,
     gameOver, error, players, isPlayer, isYourTurn, status, connectionState,
-    shareUrl, reviewMoveIndex, reviewFen, reviewLastMove, inReview,
+    takeBack: connection.takeBack, shareUrl, reviewMoveIndex, reviewFen, reviewLastMove, inReview,
     handleMove, handleNewGame, handleResign, handleRematch, setSelectedSquare,
     jumpToMove, prevReview, nextReview, exitReview, exportPgn, copyShareUrl: copyShareUrlFn,
     clocks, setTimeControl,

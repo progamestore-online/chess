@@ -8,6 +8,7 @@ class Socket extends EventTarget {
   accept() {}
   send(data: string) { this.peer.messages.push(JSON.parse(data)) }
   message(data: unknown) { this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(data) })) }
+  close = vi.fn()
   disconnect() { this.dispatchEvent(new Event('close')) }
 }
 
@@ -57,6 +58,40 @@ describe('GameDO guest seat reservation', () => {
     expect(returned.state.seatToken).toBe(white.state.seatToken)
     expect(JSON.stringify(sql.exec.mock.calls)).not.toContain(white.state.seatToken)
     expect(black.client.messages.filter(m => m.type !== 'state').some(m => 'seatToken' in m)).toBe(false)
+  })
+
+  it('hands a live seat to its token holder and ignores the old socket close', async () => {
+    vi.stubGlobal('WebSocketPair', Pair)
+    const NativeResponse = globalThis.Response
+    vi.stubGlobal('Response', class extends NativeResponse {
+      constructor(body: BodyInit | null, init: ResponseInit) { super(body, { ...init, status: 200 }) }
+    })
+    const { game, sql } = makeGame()
+    const white = await connect(game)
+    const black = await connect(game)
+    expect((await connect(game)).state.yourColor).toBe('spectator')
+    const before = black.client.messages.length
+    const replacement = await connect(game, white.state.seatToken as string)
+    expect(replacement.state.yourColor).toBe('w')
+    expect(white.server.close).toHaveBeenCalledWith(4001, 'replaced')
+    white.server.disconnect()
+    expect(black.client.messages.slice(before).some(m => m.type === 'opponent_left' || m.type === 'opponent_joined')).toBe(false)
+    expect(sql.exec.mock.calls.some(call => String(call[0]).startsWith('UPDATE seat_reservations SET disconnected_at'))).toBe(false)
+    replacement.server.message({ type: 'move', uci: 'e2e4' })
+    await vi.waitFor(() => expect(black.client.messages).toContainEqual(expect.objectContaining({ type: 'move', uci: 'e2e4' })))
+  })
+
+  it('hands a live seat to the same signed-in user', async () => {
+    vi.stubGlobal('WebSocketPair', Pair)
+    const NativeResponse = globalThis.Response
+    vi.stubGlobal('Response', class extends NativeResponse {
+      constructor(body: BodyInit | null, init: ResponseInit) { super(body, { ...init, status: 200 }) }
+    })
+    const { game } = makeGame()
+    const white = await connect(game, undefined, 'user-1')
+    await connect(game)
+    expect((await connect(game, undefined, 'user-1')).state.yourColor).toBe('w')
+    expect(white.server.close).toHaveBeenCalledWith(4001, 'replaced')
   })
 
   it('reassigns a seat after 60 seconds with a new token and rejects the old one', async () => {

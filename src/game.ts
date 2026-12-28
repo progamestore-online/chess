@@ -196,7 +196,7 @@ export class GameDO extends DurableObject {
     const liveColors = new Set(this.players.map(p => p.color))
     const hash = token && /^[0-9a-f]{64}$/.test(token) ? await this.hashToken(token) : null
     if (isClosed()) return
-    const returningColor = (['w', 'b'] as const).find(color => !liveColors.has(color) &&
+    const returningColor = (['w', 'b'] as const).find(color =>
       ((hash && this.seats[color]?.hash === hash) || (authenticated && this.playerRecords[color]?.id === userId)))
     const available = (['w', 'b'] as const).find(color => !liveColors.has(color) &&
       (!this.seats[color] || (this.seats[color].disconnectedAt !== null && Date.now() - this.seats[color].disconnectedAt! >= 60000)))
@@ -211,12 +211,17 @@ export class GameDO extends DurableObject {
       }
       const tokenHash = await this.hashToken(seatToken!)
       if (isClosed()) return
+      const replaced = this.players.find(p => p.color === assigned)
+      if (replaced) {
+        this.players = this.players.filter(p => p.ws !== replaced.ws)
+        try { replaced.ws.close(4001, 'replaced') } catch { /* Already closed. */ }
+      }
       this.seats[assigned] = { hash: tokenHash, disconnectedAt: null }
       this.ctx.storage.sql.exec('INSERT OR REPLACE INTO seat_reservations (color, token_hash, disconnected_at) VALUES (?, ?, ?)', assigned, tokenHash, null)
       this.players.push({ ws, color: assigned, userId, name, avatar })
       this.playerRecords[assigned] = { id: userId, name, avatar }
       this.persist()
-      this.broadcast({ type: 'opponent_joined', opponent: { id: userId, name, avatar } }, ws)
+      if (!replaced) this.broadcast({ type: 'opponent_joined', opponent: { id: userId, name, avatar } }, ws)
     } else this.spectators.add(ws)
     this.send(ws, { type: 'state', fen: this.chess.fen(), history: this.chess.history(), yourColor: assigned,
       opponentConnected: this.players.length === 2, gameOver: this.gameOver, players: this.getPlayersInfo(), clocks: this.getClocks(),
