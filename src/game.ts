@@ -33,6 +33,8 @@ export class GameDO extends DurableObject {
   private clockB: number
   private lastMoveAt: number
   private timeoutAlarm: ReturnType<typeof setTimeout> | null
+  private seats: Record<string, { hash: string; disconnectedAt: number | null }> = {}
+  private joinQueue: Promise<void> = Promise.resolve()
 
   constructor(state: DurableObjectState, env: unknown) {
     super(state, env)
@@ -58,6 +60,13 @@ export class GameDO extends DurableObject {
           clock_w REAL, clock_b REAL, last_move_at REAL
         )
       `)
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS seat_reservations (color TEXT PRIMARY KEY, token_hash TEXT NOT NULL, disconnected_at INTEGER)` )
+      for (const row of this.ctx.storage.sql.exec('SELECT * FROM seat_reservations').toArray()) {
+        const seat = row as Record<string, unknown>
+        const disconnectedAt = typeof seat.disconnected_at === 'number' ? seat.disconnected_at : Date.now()
+        this.seats[seat.color as string] = { hash: seat.token_hash as string, disconnectedAt }
+        this.ctx.storage.sql.exec('UPDATE seat_reservations SET disconnected_at = ? WHERE color = ?', disconnectedAt, seat.color as string)
+      }
       const rows = this.ctx.storage.sql.exec(`SELECT * FROM game_state WHERE id = 'current'`).toArray()
       if (rows.length > 0) {
         const row = rows[0] as Record<string, unknown>
@@ -146,33 +155,76 @@ export class GameDO extends DurableObject {
     const [client, server] = Object.values(pair)
     server.accept()
 
+    const authenticated = req.headers.has('X-User-Id')
     const userId = req.headers.get('X-User-Id') ?? 'anon-' + randomId()
     const userName = req.headers.get('X-User-Name') ?? 'Anonymous'
     const userAvatar = req.headers.get('X-User-Avatar') ?? ''
 
-    const liveColors = new Set(this.players.map(p => p.color))
-    const returningColor = (this.playerRecords.w?.id === userId && !liveColors.has('w')) ? 'w'
-      : (this.playerRecords.b?.id === userId && !liveColors.has('b')) ? 'b' : null
-    const assigned: 'w' | 'b' | 'spectator' = returningColor
-      ?? (!liveColors.has('w') ? 'w' : !liveColors.has('b') ? 'b' : 'spectator')
-
-    if (assigned !== 'spectator') {
-      this.players.push({ ws: server, color: assigned, userId, name: userName, avatar: userAvatar })
-      this.playerRecords[assigned] = { id: userId, name: userName, avatar: userAvatar }
-      this.persist()
-      this.broadcast({ type: 'opponent_joined', opponent: { id: userId, name: userName, avatar: userAvatar } }, server)
+    let joined = false
+    let closed = false
+    const join = (token?: string) => {
+      if (joined || closed) return
+      joined = true
+      clearTimeout(legacyTimer)
+      this.joinQueue = this.joinQueue.then(async () => {
+        if (closed) return
+        await this.join(server, userId, userName, userAvatar, authenticated, token, () => closed)
+      }).catch(() => { try { server.close(1011, 'Unable to join') } catch { /* already closed */ } })
     }
-
-    this.send(server, {
-      type: 'state', fen: this.chess.fen(), history: this.chess.history(),
-      yourColor: assigned, opponentConnected: this.players.length === 2,
-      gameOver: this.gameOver, players: this.getPlayersInfo(), clocks: this.getClocks(),
+    // Older clients do not send a join message.
+    const legacyTimer = setTimeout(() => join(), 500)
+    server.addEventListener('message', (e) => {
+      if (!joined) {
+        try {
+          const msg = JSON.parse(e.data as string)
+          if (msg.type === 'join') { join(typeof msg.seatToken === 'string' ? msg.seatToken : undefined); return }
+        } catch { /* Let the ordinary message handler reject invalid JSON. */ }
+        join()
+        this.joinQueue.then(() => this.onMessage(server, e.data as string))
+        return
+      }
+      this.joinQueue.then(() => this.onMessage(server, e.data as string))
     })
-
-    server.addEventListener('message', (e) => this.onMessage(server, e.data as string))
-    server.addEventListener('close', () => this.onClose(server))
-    server.addEventListener('error', () => this.onClose(server))
+    const close = () => { closed = true; clearTimeout(legacyTimer); this.onClose(server) }
+    server.addEventListener('close', close)
+    server.addEventListener('error', close)
     return new Response(null, { status: 101, webSocket: client })
+  }
+
+  private async join(ws: WebSocket, userId: string, name: string, avatar: string, authenticated: boolean, token: string | undefined, isClosed: () => boolean) {
+    const liveColors = new Set(this.players.map(p => p.color))
+    const hash = token && /^[0-9a-f]{64}$/.test(token) ? await this.hashToken(token) : null
+    if (isClosed()) return
+    const returningColor = (['w', 'b'] as const).find(color => !liveColors.has(color) &&
+      ((hash && this.seats[color]?.hash === hash) || (authenticated && this.playerRecords[color]?.id === userId)))
+    const available = (['w', 'b'] as const).find(color => !liveColors.has(color) &&
+      (!this.seats[color] || (this.seats[color].disconnectedAt !== null && Date.now() - this.seats[color].disconnectedAt! >= 60000)))
+    const assigned = returningColor ?? available ?? 'spectator'
+    let seatToken: string | undefined
+    if (assigned !== 'spectator') {
+      // A signed-in returning player without a token receives a fresh one.
+      if (returningColor && hash && this.seats[assigned]?.hash === hash) seatToken = token
+      else {
+        const bytes = crypto.getRandomValues(new Uint8Array(32))
+        seatToken = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+      }
+      const tokenHash = await this.hashToken(seatToken!)
+      if (isClosed()) return
+      this.seats[assigned] = { hash: tokenHash, disconnectedAt: null }
+      this.ctx.storage.sql.exec('INSERT OR REPLACE INTO seat_reservations (color, token_hash, disconnected_at) VALUES (?, ?, ?)', assigned, tokenHash, null)
+      this.players.push({ ws, color: assigned, userId, name, avatar })
+      this.playerRecords[assigned] = { id: userId, name, avatar }
+      this.persist()
+      this.broadcast({ type: 'opponent_joined', opponent: { id: userId, name, avatar } }, ws)
+    }
+    this.send(ws, { type: 'state', fen: this.chess.fen(), history: this.chess.history(), yourColor: assigned,
+      opponentConnected: this.players.length === 2, gameOver: this.gameOver, players: this.getPlayersInfo(), clocks: this.getClocks(),
+      ...(seatToken ? { seatToken } : {}) })
+  }
+
+  private async hashToken(token: string): Promise<string> {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
+    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
   }
 
   private onMessage(ws: WebSocket, data: string) {
@@ -242,6 +294,13 @@ export class GameDO extends DurableObject {
   }
 
   private onClose(ws: WebSocket) {
+    const player = this.players.find(p => p.ws === ws)
+    if (!player) return
+    const seat = this.seats[player.color]
+    if (seat) {
+      seat.disconnectedAt = Date.now()
+      this.ctx.storage.sql.exec('UPDATE seat_reservations SET disconnected_at = ? WHERE color = ?', seat.disconnectedAt, player.color)
+    }
     this.players = this.players.filter(p => p.ws !== ws)
     this.broadcastAll({ type: 'opponent_left' })
   }

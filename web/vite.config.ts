@@ -63,6 +63,7 @@ export default defineConfig({
   ],
   server: { host: true },
   test: {
+    alias: { 'cloudflare:workers': new URL('./src/test/cloudflareMock.ts', import.meta.url).pathname.replace(/^\/(\w:)/, '$1') },
     setupFiles: "./src/test/setup.ts",
     environment: 'jsdom',
     css: true,

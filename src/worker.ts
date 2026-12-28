@@ -44,6 +44,9 @@ export default {
       if (!ID_RE.test(id)) return new Response('Invalid room id', { status: 400 })
       const user = await getUser(req, env)
       const headers = new Headers(req.headers)
+      headers.delete('X-User-Id')
+      headers.delete('X-User-Name')
+      headers.delete('X-User-Avatar')
       if (user) {
         headers.set('X-User-Id', user.id)
         headers.set('X-User-Name', user.name)

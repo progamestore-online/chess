@@ -14,6 +14,9 @@ export function useRoomConnection<TServer, TClient>(roomId: string | null, onMes
     let timer: ReturnType<typeof setTimeout> | undefined
     let delay = 1000
     let connectedOnce = false
+    const storageKey = `chess-seat:${roomId}`
+    let seatToken: string | null = null
+    try { seatToken = sessionStorage.getItem(storageKey) } catch { /* Storage can be unavailable. */ }
     const connect = () => {
       if (stopped) return
       setStatus(connectedOnce ? 'reconnecting' : 'connecting')
@@ -24,10 +27,18 @@ export function useRoomConnection<TServer, TClient>(roomId: string | null, onMes
         connectedOnce = true
         delay = 1000
         setStatus('connected')
+        ws.send(JSON.stringify({ type: 'join', ...(seatToken ? { seatToken } : {}) }))
       })
       ws.addEventListener('message', event => {
         if (stopped) return
-        try { onMessageRef.current(JSON.parse(event.data) as TServer) } catch { /* Ignore invalid messages. */ }
+        try {
+          const message = JSON.parse(event.data) as TServer & { type?: string; seatToken?: string; yourColor?: string }
+          if (message.type === 'state' && typeof message.seatToken === 'string' && (message.yourColor === 'w' || message.yourColor === 'b')) {
+            seatToken = message.seatToken
+            try { sessionStorage.setItem(storageKey, seatToken) } catch { /* Keep it in memory. */ }
+          }
+          onMessageRef.current(message)
+        } catch { /* Ignore invalid messages. */ }
       })
       ws.addEventListener('close', () => {
         if (stopped) return
