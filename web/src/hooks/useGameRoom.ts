@@ -105,7 +105,22 @@ export function useGameRoom(
 
   const handleServerMessage = useCallback((msg: ServerMsg) => {
     if (msg.type === 'state') {
-      if (msg.fen) { chess.load(msg.fen); setFen(chess.fen()) }
+      if (msg.fen) {
+        let last: { from: Square; to: Square } | null = null
+        try {
+          chess.reset()
+          for (const san of msg.history ?? []) {
+            const move = chess.move(san)
+            last = { from: move.from, to: move.to }
+          }
+          if (chess.fen() !== msg.fen) throw new Error('History does not match position')
+        } catch {
+          chess.load(msg.fen)
+          last = null
+        }
+        setFen(chess.fen())
+        setLastMove(last)
+      }
       if (msg.yourColor !== undefined) setYourColor(msg.yourColor)
       if (msg.opponentConnected !== undefined) setOpponentConnected(msg.opponentConnected)
       if (msg.players) setPlayers(msg.players)
