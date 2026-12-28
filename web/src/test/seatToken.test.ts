@@ -107,3 +107,20 @@ describe('GameDO guest seat reservation', () => {
     expect((await connect(restored.game, white.state.seatToken as string)).state.yourColor).toBe('w')
   })
 })
+
+describe('GameDO spectators', () => {
+  it('sends a player move to a connected spectator', async () => {
+    vi.stubGlobal('WebSocketPair', Pair)
+    const NativeResponse = globalThis.Response
+    vi.stubGlobal('Response', class extends NativeResponse {
+      constructor(body: BodyInit | null, init: ResponseInit) { super(body, { ...init, status: 200 }) }
+    })
+    const { game } = makeGame()
+    const white = await connect(game)
+    await connect(game)
+    const spectator = await connect(game)
+    expect(spectator.state.yourColor).toBe('spectator')
+    white.server.message({ type: 'move', uci: 'e2e4' })
+    await vi.waitFor(() => expect(spectator.client.messages).toContainEqual(expect.objectContaining({ type: 'move', uci: 'e2e4' })))
+  })
+})
