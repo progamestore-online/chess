@@ -26,6 +26,7 @@ function randomId(): string {
 export class GameDO extends DurableObject {
   private chess: InstanceType<typeof Chess>
   private players: Player[]
+  private spectators = new Set<WebSocket>()
   private gameOver: { reason: string; winner: 'w' | 'b' | null } | null
   private playerRecords: Record<string, { id: string; name: string; avatar: string }>
   private timeControl: TimeControl | null
@@ -216,7 +217,7 @@ export class GameDO extends DurableObject {
       this.playerRecords[assigned] = { id: userId, name, avatar }
       this.persist()
       this.broadcast({ type: 'opponent_joined', opponent: { id: userId, name, avatar } }, ws)
-    }
+    } else this.spectators.add(ws)
     this.send(ws, { type: 'state', fen: this.chess.fen(), history: this.chess.history(), yourColor: assigned,
       opponentConnected: this.players.length === 2, gameOver: this.gameOver, players: this.getPlayersInfo(), clocks: this.getClocks(),
       ...(seatToken ? { seatToken } : {}) })
@@ -294,6 +295,7 @@ export class GameDO extends DurableObject {
   }
 
   private onClose(ws: WebSocket) {
+    if (this.spectators.delete(ws)) return
     const player = this.players.find(p => p.ws === ws)
     if (!player) return
     const seat = this.seats[player.color]
@@ -324,5 +326,8 @@ export class GameDO extends DurableObject {
   }
 
   private broadcast(msg: unknown, except?: WebSocket) { for (const p of this.players) { if (p.ws !== except) this.send(p.ws, msg) } }
-  private broadcastAll(msg: unknown) { for (const p of this.players) this.send(p.ws, msg) }
+  private broadcastAll(msg: unknown) {
+    for (const p of this.players) this.send(p.ws, msg)
+    for (const ws of this.spectators) this.send(ws, msg)
+  }
 }

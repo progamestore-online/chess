@@ -123,4 +123,29 @@ describe('GameDO spectators', () => {
     white.server.message({ type: 'move', uci: 'e2e4' })
     await vi.waitFor(() => expect(spectator.client.messages).toContainEqual(expect.objectContaining({ type: 'move', uci: 'e2e4' })))
   })
+
+  it('rejects spectator moves, sends results and new games, and removes disconnected spectators', async () => {
+    vi.stubGlobal('WebSocketPair', Pair)
+    const NativeResponse = globalThis.Response
+    vi.stubGlobal('Response', class extends NativeResponse {
+      constructor(body: BodyInit | null, init: ResponseInit) { super(body, { ...init, status: 200 }) }
+    })
+    const { game } = makeGame()
+    const white = await connect(game)
+    const black = await connect(game)
+    const spectator = await connect(game)
+    spectator.server.message({ type: 'move', uci: 'e2e4' })
+    await vi.waitFor(() => expect(spectator.client.messages).toContainEqual(expect.objectContaining({ type: 'error', message: 'Spectators cannot move' })))
+    white.server.message({ type: 'resign' })
+    await vi.waitFor(() => expect(spectator.client.messages).toContainEqual(expect.objectContaining({ type: 'move', gameOver: { reason: 'resigned', winner: 'b' } })))
+    white.server.message({ type: 'new_game' })
+    await vi.waitFor(() => expect(spectator.client.messages).toContainEqual({ type: 'new_game' }))
+    const playerMessages = black.client.messages.length
+    spectator.server.disconnect()
+    expect(black.client.messages).toHaveLength(playerMessages)
+    const spectatorMessages = spectator.client.messages.length
+    white.server.message({ type: 'move', uci: 'e2e4' })
+    await vi.waitFor(() => expect(black.client.messages).toContainEqual(expect.objectContaining({ type: 'move', uci: 'e2e4' })))
+    expect(spectator.client.messages).toHaveLength(spectatorMessages)
+  })
 })
