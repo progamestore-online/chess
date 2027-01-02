@@ -26,7 +26,7 @@ export function MultiplayerTab({ gameId, onLoadGame, flipped, onFlip }: Multipla
   useEffect(() => {
     return lobby.onChallengeAccepted((roomId) => {
       onLoadGame(roomId)
-      multiGame.addGame({ roomId, fen: START_FEN, yourColor: 'w', opponentName: '', opponentAvatar: '', isYourTurn: true, gameOver: false })
+      multiGame.addGame({ roomId, fen: START_FEN, yourColor: 'w', opponentName: '', isYourTurn: true, gameOver: false })
     })
   }, [lobby.onChallengeAccepted, onLoadGame, multiGame.addGame])
 
@@ -39,7 +39,6 @@ export function MultiplayerTab({ gameId, onLoadGame, flipped, onFlip }: Multipla
       fen: game.fen,
       yourColor: game.yourColor === 'w' || game.yourColor === 'b' ? game.yourColor : 'w',
       opponentName: opponent?.name ?? '',
-      opponentAvatar: opponent?.avatar ?? '',
       isYourTurn: game.isYourTurn,
       gameOver: !!game.gameOver,
     })
@@ -48,7 +47,7 @@ export function MultiplayerTab({ gameId, onLoadGame, flipped, onFlip }: Multipla
   const handleNewGame = async () => {
     const id = await game.handleNewGame()
     onLoadGame(id)
-    multiGame.addGame({ roomId: id, fen: START_FEN, yourColor: 'w', opponentName: '', opponentAvatar: '', isYourTurn: true, gameOver: false })
+    multiGame.addGame({ roomId: id, fen: START_FEN, yourColor: 'w', opponentName: '', isYourTurn: true, gameOver: false })
   }
 
   if (!gameId) {
@@ -65,7 +64,7 @@ export function MultiplayerTab({ gameId, onLoadGame, flipped, onFlip }: Multipla
           </div>
         )}
         <div className="flex-1 min-h-0 overflow-y-auto">
-          <LobbyView onlineUsers={lobby.onlineUsers} history={lobby.history} connected={lobby.connected} onChallenge={lobby.challenge} onCreateGame={handleNewGame} />
+          <LobbyView me={lobby.me} onlineUsers={lobby.onlineUsers} history={lobby.history} connected={lobby.connected} onChallenge={lobby.challenge} onCreateGame={handleNewGame} />
         </div>
       </div>
     )

@@ -49,9 +49,9 @@ function applyChallengeMessage(
   }
 }
 
-const alice: OnlineUser = { id: 'a1', name: 'Alice', avatar: 'a.png', connectedAt: '2026-01-01T00:00:00Z' }
-const bob: OnlineUser = { id: 'b2', name: 'Bob', avatar: 'b.png', connectedAt: '2026-01-01T00:01:00Z' }
-const carol: OnlineUser = { id: 'c3', name: 'Carol', avatar: 'c.png', connectedAt: '2026-01-01T00:02:00Z' }
+const alice: OnlineUser = { id: 'a1', name: 'Alice', connectedAt: '2026-01-01T00:00:00Z' }
+const bob: OnlineUser = { id: 'b2', name: 'Bob', connectedAt: '2026-01-01T00:01:00Z' }
+const carol: OnlineUser = { id: 'c3', name: 'Carol', connectedAt: '2026-01-01T00:02:00Z' }
 
 describe('lobby presence message handling', () => {
   it('sets initial user list from presence message', () => {
@@ -160,7 +160,7 @@ describe('match history message handling', () => {
     const matches: MatchRecord[] = [
       {
         id: 'r1',
-        opponent: { id: 'b2', name: 'Bob', avatar: '' },
+        opponent: { id: 'b2', name: 'Bob' },
         yourColor: 'w',
         winner: 'w',
         reason: 'checkmate',

@@ -11,7 +11,6 @@ function makeSlot(roomId: string, overrides?: Partial<GameSlot>): GameSlot {
     fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
     yourColor: 'w',
     opponentName: `Player-${roomId}`,
-    opponentAvatar: '',
     isYourTurn: true,
     gameOver: false,
     ...overrides,
@@ -134,6 +133,16 @@ describe('useMultiGame', () => {
     expect(result.current.games).toHaveLength(2)
     expect(result.current.games[0].roomId).toBe('saved1')
     expect(result.current.games[1].roomId).toBe('saved2')
+  })
+
+  it('forgets the sign-in names and pictures of games saved before made-up names', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify([
+      { ...makeSlot('old'), opponentName: 'Jane Realname', opponentAvatar: 'https://pics.example/jane.png' },
+      { ...makeSlot('new'), opponentName: 'Brave Otter' },
+    ]))
+    const { result } = renderHook(() => useMultiGame())
+    expect(result.current.games.map(g => g.opponentName)).toEqual(['', 'Brave Otter'])
+    expect(localStorage.getItem(STORAGE_KEY)).not.toMatch(/Realname|jane\.png/)
   })
 
   it('handles corrupt localStorage gracefully', () => {

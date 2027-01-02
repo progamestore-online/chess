@@ -16,13 +16,6 @@ export function ChallengeNotification({ challenges, onAccept, onDecline }: Chall
           key={c.id}
           className="flex items-center gap-3 rounded-[0.75rem] border border-[var(--accent)]/30 bg-[var(--accent)]/10 p-3"
         >
-          {c.from.avatar && (
-            <img
-              src={c.from.avatar}
-              alt=""
-              className="w-8 h-8 rounded-full border border-[var(--line)]"
-            />
-          )}
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold text-[var(--ink)] truncate">
               {c.from.name}

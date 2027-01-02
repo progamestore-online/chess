@@ -21,7 +21,6 @@ interface ServerMsg {
   san?: string
   message?: string
   players?: Record<string, PlayerInfo>
-  opponent?: PlayerInfo
 }
 
 type ClientMsg =
@@ -154,15 +153,7 @@ export function useGameRoom(
       }
     } else if (msg.type === 'opponent_joined') {
       setOpponentConnected(true)
-      if (msg.opponent && msg.players) {
-        setPlayers(msg.players)
-      } else if (msg.opponent) {
-        setPlayers(prev => {
-          const myColor = Object.entries(prev).find(([, p]) => p.id === user?.id)?.[0]
-          const opColor = myColor === 'w' ? 'b' : myColor === 'b' ? 'w' : 'b'
-          return { ...prev, [opColor]: msg.opponent! }
-        })
-      }
+      if (msg.players) setPlayers(msg.players)
     } else if (msg.type === 'opponent_left') {
       setOpponentConnected(false)
     } else if (msg.type === 'new_game') {

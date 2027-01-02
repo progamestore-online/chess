@@ -1,12 +1,23 @@
 import { Chess } from 'chess.js'
 import { DurableObject } from 'cloudflare:workers'
 
+import { GUEST_NAME, UNNAMED, type PublicPlayer } from './names.ts'
+
 interface Player {
   ws: WebSocket
   color: 'w' | 'b'
+  /** The account id. Private: it finds a returning player's seat and is never sent out. */
   userId: string
+  /** What the other player and watchers see. */
+  shown: PublicPlayer
+}
+
+interface PlayerRecord {
+  id: string
+  /** As saved. Games from before made-up names hold sign-in names here, so these are never sent out. */
   name: string
   avatar: string
+  shown: PublicPlayer
 }
 
 interface TimeControl {
@@ -28,7 +39,7 @@ export class GameDO extends DurableObject {
   private players: Player[]
   private spectators = new Set<WebSocket>()
   private gameOver: { reason: string; winner: 'w' | 'b' | null } | null
-  private playerRecords: Record<string, { id: string; name: string; avatar: string }>
+  private playerRecords: Record<string, PlayerRecord>
   private timeControl: TimeControl | null
   private clockW: number
   private clockB: number
@@ -62,6 +73,16 @@ export class GameDO extends DurableObject {
         )
       `)
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS seat_reservations (color TEXT PRIMARY KEY, token_hash TEXT NOT NULL, disconnected_at INTEGER)` )
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS shown_players (color TEXT PRIMARY KEY, public_id TEXT NOT NULL, name TEXT NOT NULL)`)
+      const shown: Record<string, PublicPlayer> = {}
+      for (const row of this.ctx.storage.sql.exec('SELECT * FROM shown_players').toArray()) {
+        const r = row as Record<string, unknown>
+        shown[r.color as string] = { id: r.public_id as string, name: r.name as string }
+      }
+      const saved = (color: 'w' | 'b', id: unknown, name: unknown, avatar: unknown): PlayerRecord => ({
+        id: id as string, name: (name as string) ?? '', avatar: (avatar as string) ?? '',
+        shown: shown[color] ?? { id: `saved-${color}`, name: UNNAMED },
+      })
       for (const row of this.ctx.storage.sql.exec('SELECT * FROM seat_reservations').toArray()) {
         const seat = row as Record<string, unknown>
         const disconnectedAt = typeof seat.disconnected_at === 'number' ? seat.disconnected_at : Date.now()
@@ -77,8 +98,8 @@ export class GameDO extends DurableObject {
           const w = row.game_over_winner as string | null
           this.gameOver = { reason: row.game_over_reason as string, winner: w === 'w' || w === 'b' ? w : null }
         }
-        if (row.white_id) this.playerRecords.w = { id: row.white_id as string, name: (row.white_name as string) ?? '', avatar: (row.white_avatar as string) ?? '' }
-        if (row.black_id) this.playerRecords.b = { id: row.black_id as string, name: (row.black_name as string) ?? '', avatar: (row.black_avatar as string) ?? '' }
+        if (row.white_id) this.playerRecords.w = saved('w', row.white_id, row.white_name, row.white_avatar)
+        if (row.black_id) this.playerRecords.b = saved('b', row.black_id, row.black_name, row.black_avatar)
         if (typeof row.tc_initial === 'number' && row.tc_initial > 0) {
           this.timeControl = { initial: row.tc_initial as number, increment: (row.tc_increment as number) ?? 0 }
           this.clockW = (row.clock_w as number) ?? row.tc_initial as number
@@ -90,7 +111,7 @@ export class GameDO extends DurableObject {
   }
 
   private persist() {
-    const info = this.getPlayersInfo()
+    const info = this.playerRecords
     this.ctx.storage.sql.exec(
       `INSERT OR REPLACE INTO game_state (id, pgn, game_over_reason, game_over_winner, white_id, white_name, white_avatar, black_id, black_name, black_avatar, tc_initial, tc_increment, clock_w, clock_b, last_move_at)
        VALUES ('current', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -101,6 +122,12 @@ export class GameDO extends DurableObject {
       this.timeControl?.initial ?? null, this.timeControl?.increment ?? null,
       this.clockW, this.clockB, this.lastMoveAt,
     )
+  }
+
+  private seatPlayer(player: Player) {
+    const { color, userId, shown } = player
+    this.playerRecords[color] = { id: userId, name: shown.name, avatar: '', shown }
+    this.ctx.storage.sql.exec('INSERT OR REPLACE INTO shown_players (color, public_id, name) VALUES (?, ?, ?)', color, shown.id, shown.name)
   }
 
   private getClocks() {
@@ -157,9 +184,12 @@ export class GameDO extends DurableObject {
     server.accept()
 
     const authenticated = req.headers.has('X-User-Id')
-    const userId = req.headers.get('X-User-Id') ?? 'anon-' + randomId()
-    const userName = req.headers.get('X-User-Name') ?? 'Anonymous'
-    const userAvatar = req.headers.get('X-User-Avatar') ?? ''
+    const guestId = 'anon-' + randomId()
+    const userId = req.headers.get('X-User-Id') ?? guestId
+    const shown: PublicPlayer = {
+      id: req.headers.get('X-Player-Id') ?? guestId,
+      name: req.headers.get('X-Player-Name') ?? (authenticated ? UNNAMED : GUEST_NAME),
+    }
 
     let joined = false
     let closed = false
@@ -169,7 +199,7 @@ export class GameDO extends DurableObject {
       clearTimeout(legacyTimer)
       this.joinQueue = this.joinQueue.then(async () => {
         if (closed) return
-        await this.join(server, userId, userName, userAvatar, authenticated, token, () => closed)
+        await this.join(server, userId, shown, authenticated, token, () => closed)
       }).catch(() => { try { server.close(1011, 'Unable to join') } catch { /* already closed */ } })
     }
     // Older clients do not send a join message.
@@ -192,7 +222,7 @@ export class GameDO extends DurableObject {
     return new Response(null, { status: 101, webSocket: client })
   }
 
-  private async join(ws: WebSocket, userId: string, name: string, avatar: string, authenticated: boolean, token: string | undefined, isClosed: () => boolean) {
+  private async join(ws: WebSocket, userId: string, shown: PublicPlayer, authenticated: boolean, token: string | undefined, isClosed: () => boolean) {
     const liveColors = new Set(this.players.map(p => p.color))
     const hash = token && /^[0-9a-f]{64}$/.test(token) ? await this.hashToken(token) : null
     if (isClosed()) return
@@ -218,10 +248,11 @@ export class GameDO extends DurableObject {
       }
       this.seats[assigned] = { hash: tokenHash, disconnectedAt: null }
       this.ctx.storage.sql.exec('INSERT OR REPLACE INTO seat_reservations (color, token_hash, disconnected_at) VALUES (?, ?, ?)', assigned, tokenHash, null)
-      this.players.push({ ws, color: assigned, userId, name, avatar })
-      this.playerRecords[assigned] = { id: userId, name, avatar }
+      const player: Player = { ws, color: assigned, userId, shown }
+      this.players.push(player)
+      this.seatPlayer(player)
       this.persist()
-      if (!replaced) this.broadcast({ type: 'opponent_joined', opponent: { id: userId, name, avatar } }, ws)
+      if (!replaced) this.broadcast({ type: 'opponent_joined', opponent: shown, players: this.getPlayersInfo() }, ws)
     } else this.spectators.add(ws)
     this.send(ws, { type: 'state', fen: this.chess.fen(), history: this.chess.history(), yourColor: assigned,
       opponentConnected: this.players.length === 2, gameOver: this.gameOver, players: this.getPlayersInfo(), clocks: this.getClocks(),
@@ -287,7 +318,7 @@ export class GameDO extends DurableObject {
       this.chess = new Chess()
       this.gameOver = null
       this.playerRecords = {}
-      for (const p of this.players) this.playerRecords[p.color] = { id: p.userId, name: p.name, avatar: p.avatar }
+      for (const p of this.players) this.seatPlayer(p)
       if (this.timeControl) { this.clockW = this.timeControl.initial; this.clockB = this.timeControl.initial }
       this.lastMoveAt = 0
       if (this.timeoutAlarm) { clearTimeout(this.timeoutAlarm); this.timeoutAlarm = null }
@@ -318,9 +349,10 @@ export class GameDO extends DurableObject {
     else if (this.chess.isDraw()) this.gameOver = { reason: 'draw', winner: null }
   }
 
+  /** The players as others may see them: a made-up name and a made-up id. */
   private getPlayersInfo() {
-    const info: Record<string, { id: string; name: string; avatar: string }> = { ...this.playerRecords }
-    for (const p of this.players) info[p.color] = { id: p.userId, name: p.name, avatar: p.avatar }
+    const info: Record<string, PublicPlayer> = {}
+    for (const [color, record] of Object.entries(this.playerRecords)) info[color] = record.shown
     return info
   }
 

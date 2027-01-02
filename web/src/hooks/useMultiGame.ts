@@ -7,7 +7,9 @@ function loadGames(): GameSlot[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return []
-    return JSON.parse(raw) as GameSlot[]
+    return (JSON.parse(raw) as Array<GameSlot & { opponentAvatar?: string }>).map(({ opponentAvatar, ...slot }) =>
+      // Saved before made-up names: drop the picture and the sign-in name.
+      opponentAvatar === undefined ? slot : { ...slot, opponentName: '' })
   } catch {
     return []
   }

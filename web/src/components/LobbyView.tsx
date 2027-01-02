@@ -1,7 +1,8 @@
 import { useAuth } from '@progamestore/games'
-import type { OnlineUser, MatchRecord } from '../types.ts'
+import type { OnlineUser, MatchRecord, PlayerInfo } from '../types.ts'
 
 interface LobbyViewProps {
+  me: PlayerInfo | null
   onlineUsers: OnlineUser[]
   history: MatchRecord[]
   connected: boolean
@@ -10,6 +11,7 @@ interface LobbyViewProps {
 }
 
 export function LobbyView({
+  me,
   onlineUsers,
   history,
   connected,
@@ -75,6 +77,12 @@ export function LobbyView({
         </button>
       </div>
 
+      {me && (
+        <p className="text-xs text-[var(--muted)]">
+          Other players see you as <span className="font-semibold text-[var(--ink)]">{me.name}</span>, never your real name or picture.
+        </p>
+      )}
+
       <section>
         <SectionHeader label="Online Now" count={onlineUsers.length} />
         {onlineUsers.length === 0 ? (
@@ -86,7 +94,7 @@ export function LobbyView({
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
             {onlineUsers.map(u => (
-              <UserCard key={u.id} name={u.name} avatar={u.avatar} onAction={() => onChallenge(u.id)} actionLabel="Challenge" />
+              <UserCard key={u.id} name={u.name} onAction={() => onChallenge(u.id)} actionLabel="Challenge" />
             ))}
           </div>
         )}
@@ -102,7 +110,7 @@ export function LobbyView({
                 className="flex items-center gap-2.5 rounded-[0.75rem] border border-[var(--line)] bg-[var(--glass-soft)] px-3 py-2"
               >
                 <div className="relative shrink-0">
-                  <Avatar name={opp.name} src={opp.avatar} size={28} />
+                  <Avatar name={opp.name} />
                   <div className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--paper)] ${opp.isOnline ? 'bg-[var(--success)]' : 'bg-[var(--muted)]/30'}`} />
                 </div>
                 <div className="flex-1 min-w-0">
@@ -167,26 +175,20 @@ function SectionHeader({ label, count }: { label: string; count?: number }) {
   )
 }
 
-function Avatar({ name, src, size = 28 }: { name: string; src?: string; size?: number }) {
-  if (src) {
-    return <img src={src} alt="" className="rounded-full shrink-0 object-cover" style={{ width: size, height: size }} />
-  }
+function Avatar({ name }: { name: string }) {
   return (
-    <div
-      className="rounded-full bg-[var(--accent)]/20 flex items-center justify-center text-xs font-bold text-[var(--accent)] shrink-0"
-      style={{ width: size, height: size }}
-    >
+    <div className="h-7 w-7 rounded-full bg-[var(--accent)]/20 flex items-center justify-center text-xs font-bold text-[var(--accent)] shrink-0">
       {name[0]?.toUpperCase()}
     </div>
   )
 }
 
-function UserCard({ name, avatar, onAction, actionLabel }: { name: string; avatar?: string; onAction: () => void; actionLabel: string }) {
+function UserCard({ name, onAction, actionLabel }: { name: string; onAction: () => void; actionLabel: string }) {
   return (
     <div className="flex items-center gap-2.5 rounded-[0.75rem] border border-[var(--line)] bg-[var(--glass-soft)] px-3 py-2">
-      <Avatar name={name} src={avatar} />
+      <Avatar name={name} />
       <div className="flex-1 min-w-0">
-        <div className="text-xs font-semibold text-[var(--ink)] truncate">{name.split(' ')[0]}</div>
+        <div className="text-xs font-semibold text-[var(--ink)] truncate">{name}</div>
       </div>
       <button
         type="button"

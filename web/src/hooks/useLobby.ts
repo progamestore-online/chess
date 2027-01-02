@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '@progamestore/games'
-import type { OnlineUser, MatchRecord, Challenge } from '../types.ts'
+import type { OnlineUser, MatchRecord, Challenge, PlayerInfo } from '../types.ts'
 
 interface LobbyServerMsg {
   type: string
+  you?: PlayerInfo
   users?: OnlineUser[]
   user?: OnlineUser
   userId?: string
@@ -19,6 +20,8 @@ interface LobbyServerMsg {
 
 export interface UseLobbyResult {
   connected: boolean
+  /** How other players see you. */
+  me: PlayerInfo | null
   onlineUsers: OnlineUser[]
   history: MatchRecord[]
   incomingChallenges: Challenge[]
@@ -27,8 +30,8 @@ export interface UseLobbyResult {
   declineChallenge: (id: string) => void
   reportResult: (result: {
     roomId: string
-    white: { id: string; name: string; avatar: string }
-    black: { id: string; name: string; avatar: string }
+    white: PlayerInfo
+    black: PlayerInfo
     winner: 'w' | 'b' | null
     reason: string
     moveCount: number
@@ -44,6 +47,7 @@ export function useLobby(): UseLobbyResult {
   const challengeAcceptedCbs = useRef<Set<(roomId: string) => void>>(new Set())
 
   const [connected, setConnected] = useState(false)
+  const [me, setMe] = useState<PlayerInfo | null>(null)
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([])
   const [history, setHistory] = useState<MatchRecord[]>([])
   const [incomingChallenges, setIncomingChallenges] = useState<Challenge[]>([])
@@ -57,6 +61,7 @@ export function useLobby(): UseLobbyResult {
   const handleMessage = useCallback((msg: LobbyServerMsg) => {
     switch (msg.type) {
       case 'presence':
+        setMe(msg.you ?? null)
         setOnlineUsers(msg.users ?? [])
         break
       case 'user_joined':
@@ -157,8 +162,8 @@ export function useLobby(): UseLobbyResult {
 
   const reportResult = useCallback((result: {
     roomId: string
-    white: { id: string; name: string; avatar: string }
-    black: { id: string; name: string; avatar: string }
+    white: PlayerInfo
+    black: PlayerInfo
     winner: 'w' | 'b' | null
     reason: string
     moveCount: number
@@ -173,6 +178,7 @@ export function useLobby(): UseLobbyResult {
 
   return {
     connected,
+    me,
     onlineUsers,
     history,
     incomingChallenges,

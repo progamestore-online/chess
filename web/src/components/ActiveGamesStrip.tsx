@@ -85,7 +85,7 @@ export function ActiveGamesStrip({ games, activeGameId, onSwitch, onRemove }: Ac
             <div className="hidden lg:flex flex-col items-center gap-1.5 p-2">
               <div className="flex items-center justify-between w-full px-0.5">
                 <span className="text-[0.6rem] font-semibold text-[var(--muted)] truncate max-w-[120px]">
-                  vs {game.opponentName?.split(' ')[0] || 'Opponent'}
+                  vs {game.opponentName || 'Opponent'}
                 </span>
                 {game.isYourTurn && !game.gameOver && (
                   <span className="text-[0.5rem] font-bold uppercase text-[var(--success)]">your turn</span>

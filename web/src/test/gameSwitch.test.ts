@@ -9,7 +9,6 @@ function makeSlot(roomId: string, overrides?: Partial<GameSlot>): GameSlot {
     fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
     yourColor: 'w',
     opponentName: `Opp-${roomId}`,
-    opponentAvatar: '',
     isYourTurn: true,
     gameOver: false,
     ...overrides,

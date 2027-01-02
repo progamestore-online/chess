@@ -38,7 +38,6 @@ export function GameView({ game, flipped, onFlip, onNewGame }: GameViewProps) {
           variant="opponent"
           kingGlyph={game.yourColor === 'w' ? '♚' : '♔'}
           label={opponentInfo?.name ?? (game.opponentConnected ? 'Opponent' : 'Waiting for opponent...')}
-          avatar={opponentInfo?.avatar}
           clock={game.clocks ? game.clocks[opColor] : undefined}
           clockActive={game.clocks?.running && game.chess.turn() === opColor}
           right={!game.opponentConnected && !game.gameOver && !game.clocks && (
@@ -68,7 +67,6 @@ export function GameView({ game, flipped, onFlip, onNewGame }: GameViewProps) {
               ? game.players[game.yourColor]?.name ?? `You (${game.yourColor === 'w' ? 'White' : 'Black'})`
               : 'Spectating'
           }
-          avatar={myColor ? game.players[myColor]?.avatar : undefined}
           clock={game.clocks && myColor ? game.clocks[myColor] : undefined}
           clockActive={game.clocks?.running && myColor === game.chess.turn()}
           right={game.isYourTurn && (

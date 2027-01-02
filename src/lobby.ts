@@ -1,12 +1,10 @@
 import { DurableObject } from 'cloudflare:workers'
 
-interface UserInfo {
-  id: string
-  name: string
-  avatar: string
-}
+import { GUEST_ID, GUEST_NAME, makeName, makePublicId, type PublicPlayer } from './names.ts'
 
-interface ConnectedUser extends UserInfo {
+interface ConnectedUser {
+  /** What other players see. The account id is only the key in `users` and is never sent out. */
+  shown: PublicPlayer
   ws: WebSocket
   connectedAt: string
   missedPings: number
@@ -14,7 +12,8 @@ interface ConnectedUser extends UserInfo {
 
 interface Challenge {
   id: string
-  from: UserInfo
+  /** Account ids, kept on the server. */
+  from: string
   to: string
   createdAt: number
 }
@@ -42,6 +41,13 @@ export class LobbyDO extends DurableObject {
           finished_at TEXT NOT NULL DEFAULT (datetime('now'))
         )
       `)
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS public_players (
+          user_id TEXT PRIMARY KEY,
+          public_id TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL UNIQUE
+        )
+      `)
       this.ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS idx_matches_white ON matches(white_id)`)
       this.ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS idx_matches_black ON matches(black_id)`)
     })
@@ -61,8 +67,9 @@ export class LobbyDO extends DurableObject {
         }
       }
       for (const id of evicted) {
+        const gone = this.users.get(id)
         this.users.delete(id)
-        this.broadcast({ type: 'user_left', userId: id })
+        if (gone) this.broadcast({ type: 'user_left', userId: gone.shown.id })
       }
       if (this.users.size === 0) this.stopHeartbeat()
     }, 30_000)
@@ -75,16 +82,39 @@ export class LobbyDO extends DurableObject {
     }
   }
 
+  /** The made-up name and id for an account, made on first use and kept. */
+  private publicPlayer(userId: string): PublicPlayer {
+    const known = this.ctx.storage.sql.exec('SELECT public_id, name FROM public_players WHERE user_id = ?', userId).toArray()[0]
+    if (known) return { id: known.public_id as string, name: known.name as string }
+    const shown = {
+      id: makePublicId(),
+      name: makeName(name => this.ctx.storage.sql.exec('SELECT 1 FROM public_players WHERE name = ?', name).toArray().length > 0),
+    }
+    this.ctx.storage.sql.exec('INSERT INTO public_players (user_id, public_id, name) VALUES (?, ?, ?)', userId, shown.id, shown.name)
+    return shown
+  }
+
+  /** The account behind a made-up id, or null. */
+  private accountOf(publicId: unknown): string | null {
+    if (typeof publicId !== 'string') return null
+    const row = this.ctx.storage.sql.exec('SELECT user_id FROM public_players WHERE public_id = ?', publicId).toArray()[0]
+    return row ? row.user_id as string : null
+  }
+
   async fetch(req: Request): Promise<Response> {
+    // Asked by this game's own Worker only. Browsers can reach nothing here but the lobby socket.
+    if (new URL(req.url).pathname === '/public-player') {
+      const id = req.headers.get('X-User-Id')
+      return id ? Response.json(this.publicPlayer(id)) : new Response('Unauthorized', { status: 401 })
+    }
+
     if (req.headers.get('Upgrade') !== 'websocket') {
       return new Response('Expected websocket', { status: 426 })
     }
 
     const userId = req.headers.get('X-User-Id')
-    const userName = req.headers.get('X-User-Name')
-    const userAvatar = req.headers.get('X-User-Avatar') ?? ''
 
-    if (!userId || !userName) {
+    if (!userId) {
       return new Response('Unauthorized', { status: 401 })
     }
 
@@ -97,10 +127,9 @@ export class LobbyDO extends DurableObject {
       try { existing.ws.close(1000, 'replaced') } catch {}
     }
 
+    const shown = this.publicPlayer(userId)
     const connectedUser: ConnectedUser = {
-      id: userId,
-      name: userName,
-      avatar: userAvatar,
+      shown,
       ws: server,
       connectedAt: new Date().toISOString(),
       missedPings: 0,
@@ -110,10 +139,11 @@ export class LobbyDO extends DurableObject {
 
     this.send(server, {
       type: 'presence',
+      you: shown,
       users: this.getOnlineList(userId),
     })
 
-    this.broadcast({ type: 'user_joined', user: { id: userId, name: userName, avatar: userAvatar, connectedAt: connectedUser.connectedAt } }, userId)
+    this.broadcast({ type: 'user_joined', user: { ...shown, connectedAt: connectedUser.connectedAt } }, userId)
 
     server.addEventListener('message', (e) => this.onMessage(userId, e.data as string))
     server.addEventListener('close', () => this.onClose(userId))
@@ -136,7 +166,7 @@ export class LobbyDO extends DurableObject {
         break
 
       case 'challenge':
-        this.handleChallenge(userId, msg.targetUserId as string)
+        this.handleChallenge(userId, this.accountOf(msg.targetUserId))
         break
 
       case 'challenge_accept':
@@ -152,7 +182,7 @@ export class LobbyDO extends DurableObject {
         break
 
       case 'report_result':
-        this.handleReportResult(msg)
+        this.handleReportResult(userId, msg)
         break
 
       default:
@@ -161,20 +191,21 @@ export class LobbyDO extends DurableObject {
   }
 
   private onClose(userId: string) {
+    const gone = this.users.get(userId)
     this.users.delete(userId)
-    this.broadcast({ type: 'user_left', userId })
+    if (gone) this.broadcast({ type: 'user_left', userId: gone.shown.id })
     if (this.users.size === 0) this.stopHeartbeat()
 
     const stale = [...this.challenges.entries()]
-      .filter(([, c]) => c.from.id === userId || c.to === userId)
+      .filter(([, c]) => c.from === userId || c.to === userId)
       .map(([id]) => id)
     for (const id of stale) this.challenges.delete(id)
   }
 
-  private handleChallenge(fromId: string, targetUserId: string) {
+  private handleChallenge(fromId: string, targetUserId: string | null) {
     const from = this.users.get(fromId)
-    const target = this.users.get(targetUserId)
-    if (!from || !target) {
+    const target = targetUserId ? this.users.get(targetUserId) : undefined
+    if (!from || !target || !targetUserId) {
       if (from) this.send(from.ws, { type: 'error', message: 'Player is not online' })
       return
     }
@@ -182,7 +213,7 @@ export class LobbyDO extends DurableObject {
     const challengeId = crypto.randomUUID().slice(0, 8)
     const challenge: Challenge = {
       id: challengeId,
-      from: { id: from.id, name: from.name, avatar: from.avatar },
+      from: fromId,
       to: targetUserId,
       createdAt: Date.now(),
     }
@@ -193,12 +224,12 @@ export class LobbyDO extends DurableObject {
     this.send(target.ws, {
       type: 'challenge_incoming',
       challengeId,
-      from: { id: from.id, name: from.name, avatar: from.avatar },
+      from: from.shown,
     })
     this.send(from.ws, {
       type: 'challenge_sent',
       challengeId,
-      to: { id: target.id, name: target.name, avatar: target.avatar },
+      to: target.shown,
     })
   }
 
@@ -207,7 +238,7 @@ export class LobbyDO extends DurableObject {
     if (!challenge || challenge.to !== userId) return
     this.challenges.delete(challengeId)
 
-    const fromUser = this.users.get(challenge.from.id)
+    const fromUser = this.users.get(challenge.from)
     const toUser = this.users.get(userId)
     if (!fromUser || !toUser) return
 
@@ -217,13 +248,13 @@ export class LobbyDO extends DurableObject {
       type: 'challenge_accepted',
       challengeId,
       roomId,
-      opponent: { id: toUser.id, name: toUser.name, avatar: toUser.avatar },
+      opponent: toUser.shown,
     })
     this.send(toUser.ws, {
       type: 'challenge_accepted',
       challengeId,
       roomId,
-      opponent: { id: fromUser.id, name: fromUser.name, avatar: fromUser.avatar },
+      opponent: fromUser.shown,
     })
   }
 
@@ -232,9 +263,9 @@ export class LobbyDO extends DurableObject {
     if (!challenge || challenge.to !== userId) return
     this.challenges.delete(challengeId)
 
-    const fromUser = this.users.get(challenge.from.id)
+    const fromUser = this.users.get(challenge.from)
     if (fromUser) {
-      this.send(fromUser.ws, { type: 'challenge_declined', challengeId, by: userId })
+      this.send(fromUser.ws, { type: 'challenge_declined', challengeId })
     }
   }
 
@@ -244,19 +275,17 @@ export class LobbyDO extends DurableObject {
 
     const clamped = Math.max(1, Math.min(typeof limit === 'number' ? limit : 20, 50))
     const rows = this.ctx.storage.sql.exec(
-      `SELECT * FROM matches WHERE white_id = ? OR black_id = ? ORDER BY finished_at DESC LIMIT ?`,
+      `SELECT id, white_id, black_id, winner, reason, move_count, finished_at FROM matches WHERE white_id = ? OR black_id = ? ORDER BY finished_at DESC LIMIT ?`,
       userId, userId, clamped,
     ).toArray()
 
     const matches = rows.map((row: Record<string, unknown>) => {
       const isWhite = row.white_id === userId
+      const opponentId = (isWhite ? row.black_id : row.white_id) as string
       return {
         id: row.id as string,
-        opponent: {
-          id: (isWhite ? row.black_id : row.white_id) as string,
-          name: (isWhite ? row.black_name : row.white_name) as string,
-          avatar: (isWhite ? row.black_avatar : row.white_avatar) as string,
-        },
+        // Looked up afresh: games saved before made-up names still hold sign-in names.
+        opponent: GUEST_ID.test(opponentId) ? { id: opponentId, name: GUEST_NAME } : this.publicPlayer(opponentId),
         yourColor: isWhite ? 'w' : 'b',
         winner: row.winner as string | null,
         reason: row.reason as string,
@@ -268,13 +297,21 @@ export class LobbyDO extends DurableObject {
     this.send(user.ws, { type: 'history', matches })
   }
 
-  private handleReportResult(msg: Record<string, unknown>) {
+  private handleReportResult(userId: string, msg: Record<string, unknown>) {
     const roomId = msg.roomId as string
     if (!roomId) return
 
-    const white = msg.white as { id: string; name: string; avatar: string } | undefined
-    const black = msg.black as { id: string; name: string; avatar: string } | undefined
-    if (!white?.id || !black?.id) return
+    // The browser names players by their made-up ids. Names it sends are ignored.
+    const side = (value: unknown) => {
+      const id = (value as { id?: unknown } | undefined)?.id
+      if (typeof id !== 'string') return null
+      if (GUEST_ID.test(id)) return { account: id, name: GUEST_NAME }
+      const account = this.accountOf(id)
+      return account ? { account, name: this.publicPlayer(account).name } : null
+    }
+    const white = side(msg.white)
+    const black = side(msg.black)
+    if (!white || !black || (white.account !== userId && black.account !== userId)) return
 
     const rawWinner = msg.winner as string | null | undefined
     const winner = rawWinner === 'w' || rawWinner === 'b' ? rawWinner : null
@@ -286,8 +323,8 @@ export class LobbyDO extends DurableObject {
         `INSERT OR IGNORE INTO matches (id, white_id, white_name, white_avatar, black_id, black_name, black_avatar, winner, reason, move_count)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         roomId,
-        white.id, white.name ?? '', white.avatar ?? '',
-        black.id, black.name ?? '', black.avatar ?? '',
+        white.account, white.name, '',
+        black.account, black.name, '',
         winner, reason, moveCount,
       )
     } catch {
@@ -296,10 +333,10 @@ export class LobbyDO extends DurableObject {
   }
 
   private getOnlineList(excludeId?: string) {
-    const list: Array<{ id: string; name: string; avatar: string; connectedAt: string }> = []
+    const list: Array<PublicPlayer & { connectedAt: string }> = []
     for (const [id, user] of this.users) {
       if (id === excludeId) continue
-      list.push({ id: user.id, name: user.name, avatar: user.avatar, connectedAt: user.connectedAt })
+      list.push({ ...user.shown, connectedAt: user.connectedAt })
     }
     return list
   }

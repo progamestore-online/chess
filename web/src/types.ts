@@ -2,16 +2,18 @@ export type GameStatus = 'playing' | 'checkmate' | 'stalemate' | 'draw' | 'resig
 
 // --- Lobby & Multi-game types ---
 
+// A player's id and name here are made up by the server. Sign-in names,
+// pictures and account ids never reach the browser of another player.
+
 export interface OnlineUser {
   id: string
   name: string
-  avatar: string
   connectedAt: string
 }
 
 export interface MatchRecord {
   id: string
-  opponent: { id: string; name: string; avatar: string }
+  opponent: PlayerInfo
   yourColor: 'w' | 'b'
   winner: 'w' | 'b' | null
   reason: string
@@ -30,7 +32,6 @@ export interface GameSlot {
   fen: string
   yourColor: 'w' | 'b'
   opponentName: string
-  opponentAvatar: string
   isYourTurn: boolean
   gameOver: boolean
 }
@@ -38,5 +39,4 @@ export interface GameSlot {
 export interface PlayerInfo {
   id: string
   name: string
-  avatar: string
 }
